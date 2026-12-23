@@ -6,7 +6,7 @@
   "assets": {
     "directory": "./site",
     "html_handling": "drop-trailing-slash",
-    "not_found_handling": "404-page"
+    "not_found_handling": "none"
   },
   "routes": [
     { "pattern": "milecastweather.com", "custom_domain": true },
