@@ -1,0 +1,15 @@
+// The Milecast website (milecastweather.com): plain files, no code runs.
+{
+  "name": "milecast-website",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./site",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "milecastweather.com", "custom_domain": true },
+    { "pattern": "www.milecastweather.com", "custom_domain": true }
+  ]
+}

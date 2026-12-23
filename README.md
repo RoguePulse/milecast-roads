@@ -14,5 +14,9 @@ The phone fetches only the tiles along each trip and keeps them.
 Runs by itself on the 3rd of each month (whole US). Run **Actions → Build road data → Run workflow**
 with `test` for a quick four-state build.
 
+## Website
+
+`website/` is milecastweather.com. Any change to it goes live by itself (Actions → Put the website online).
+
 Map data © OpenStreetMap contributors, available under the
 [Open Database License](https://opendatacommons.org/licenses/odbl/).
