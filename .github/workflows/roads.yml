@@ -15,6 +15,10 @@ on:
         description: "Put it online (yes/no)"
         default: "yes"
         required: true
+      reuse:
+        description: "Skip the build and put the last saved test copy online (yes/no)"
+        default: "no"
+        required: true
   schedule:
     - cron: "17 7 3 * *"        # 3rd of every month, 1:17 AM Central
 
@@ -32,6 +36,7 @@ jobs:
     env:
       AREA: ${{ github.event.inputs.area || 'us' }}
       DEPLOY: ${{ github.event.inputs.deploy || 'yes' }}
+      REUSE: ${{ github.event.inputs.reuse || 'no' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +60,17 @@ jobs:
           pip install pyvalhalla==3.9.3
           sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
 
+      - name: Use the last saved test copy
+        if: env.REUSE == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download roads-$AREA --pattern "roads-$AREA.tar" --repo "$GITHUB_REPOSITORY"
+          mkdir -p site && tar -xf roads-$AREA.tar -C site && rm roads-$AREA.tar
+          cat site/manifest.json
+
       - name: Download OpenStreetMap
+        if: env.REUSE != 'yes'
         run: |
           mkdir -p osm
           G=https://download.geofabrik.de/north-america
@@ -70,6 +85,7 @@ jobs:
           ls -la osm
 
       - name: Keep only what driving needs
+        if: env.REUSE != 'yes'
         run: |
           # Roads, ferries, turn restrictions and state borders. Drops buildings, shops, rivers,
           # footpaths' surroundings and the rest, which makes the build far smaller and faster.
@@ -80,13 +96,14 @@ jobs:
           ls -la osm ; df -h /
 
       - name: Build the road pieces
+        if: env.REUSE != 'yes'
         run: |
           python build_roads.py osm/roads.osm.pbf --work work --out site --label "$AREA"
           rm -rf osm work
           du -sh site ; echo "files: $(find site -type f | wc -l)"
 
       - name: Save a copy (test area only)
-        if: env.AREA != 'us'
+        if: env.AREA != 'us' && env.REUSE != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -109,4 +126,9 @@ jobs:
             echo "::error::$n files is over Cloudflare's free limit of 20,000."
             exit 1
           fi
-          npx --yes wrangler@4 deploy
+          set -o pipefail
+          npx --yes wrangler@4 deploy 2>&1 | tee deploy.log || {
+            grep -iE "error|✘|code:" deploy.log | head -8 | while read -r l; do echo "::error::$l"; done
+            exit 1
+          }
+          grep -iE "https://|published|deployed" deploy.log | while read -r l; do echo "::notice::$l"; done

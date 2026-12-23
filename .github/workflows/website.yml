@@ -28,4 +28,10 @@ jobs:
             echo "::warning::No CLOUDFLARE_API_TOKEN secret yet, so the website wasn't put online."
             exit 0
           fi
-          cd website && npx --yes wrangler@4 deploy
+          cd website
+          set -o pipefail
+          npx --yes wrangler@4 deploy 2>&1 | tee deploy.log || {
+            grep -iE "error|✘|code:" deploy.log | head -8 | while read -r l; do echo "::error::$l"; done
+            exit 1
+          }
+          grep -iE "https://|published|deployed" deploy.log | while read -r l; do echo "::notice::$l"; done
