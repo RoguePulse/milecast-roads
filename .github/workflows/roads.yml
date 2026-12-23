@@ -1,0 +1,112 @@
+name: Build road data
+
+# Builds the road pieces the Milecast app downloads for its own turn-by-turn directions,
+# from free OpenStreetMap data, and puts them on Cloudflare as plain files.
+#   test = Mississippi, Tennessee, Alabama, Arkansas (about 20 minutes)
+#   us   = the whole country (a few hours; also runs by itself once a month)
+on:
+  workflow_dispatch:
+    inputs:
+      area:
+        description: "test or us"
+        default: "test"
+        required: true
+      deploy:
+        description: "Put it online (yes/no)"
+        default: "yes"
+        required: true
+  schedule:
+    - cron: "17 7 3 * *"        # 3rd of every month, 1:17 AM Central
+
+permissions:
+  contents: write
+
+concurrency:
+  group: roads
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      AREA: ${{ github.event.inputs.area || 'us' }}
+      DEPLOY: ${{ github.event.inputs.deploy || 'yes' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache \
+                      /usr/local/share/boost /usr/share/swift /usr/local/share/powershell /usr/local/lib/node_modules || true
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h / ; free -g ; nproc
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install tools
+        run: |
+          pip install pyvalhalla==3.9.3
+          sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+
+      - name: Download OpenStreetMap
+        run: |
+          mkdir -p osm
+          G=https://download.geofabrik.de/north-america
+          if [ "$AREA" = "us" ]; then
+            curl -fsSL --retry 5 -o osm/all.osm.pbf $G/us-latest.osm.pbf
+          else
+            for s in mississippi tennessee alabama arkansas; do
+              curl -fsSL --retry 5 -o osm/$s.osm.pbf $G/us/$s-latest.osm.pbf
+            done
+            osmium merge osm/*.osm.pbf -o osm/all.osm.pbf
+          fi
+          ls -la osm
+
+      - name: Keep only what driving needs
+        run: |
+          # Roads, ferries, turn restrictions and state borders. Drops buildings, shops, rivers,
+          # footpaths' surroundings and the rest, which makes the build far smaller and faster.
+          osmium tags-filter osm/all.osm.pbf \
+            w/highway w/route=ferry r/type=restriction r/type=route r/boundary=administrative \
+            -o osm/roads.osm.pbf
+          rm osm/all.osm.pbf osm/*-latest.osm.pbf 2>/dev/null || true
+          ls -la osm ; df -h /
+
+      - name: Build the road pieces
+        run: |
+          python build_roads.py osm/roads.osm.pbf --work work --out site --label "$AREA"
+          rm -rf osm work
+          du -sh site ; echo "files: $(find site -type f | wc -l)"
+
+      - name: Save a copy (test area only)
+        if: env.AREA != 'us'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -cf roads-$AREA.tar -C site .
+          gh release delete roads-$AREA --yes --cleanup-tag 2>/dev/null || true
+          gh release create roads-$AREA roads-$AREA.tar --title "Road data ($AREA)" \
+            --notes "Valhalla routing tiles (gzipped) built $(date -u +%F) from OpenStreetMap. © OpenStreetMap contributors, ODbL."
+
+      - name: Put it online (Cloudflare)
+        if: env.DEPLOY == 'yes'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning::No CLOUDFLARE_API_TOKEN secret yet: built, but not put online."
+            exit 0
+          fi
+          n=$(find site -type f | wc -l)
+          if [ "$n" -gt 20000 ]; then
+            echo "::error::$n files is over Cloudflare's free limit of 20,000."
+            exit 1
+          fi
+          npx --yes wrangler@4 deploy

@@ -1,0 +1,14 @@
+// Milecast road data: plain files only, no code runs. The phone asks for
+// https://roads.milecastweather.com/2/000/756/425.gph and so on.
+{
+  "name": "milecast-roads",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./site",
+    "not_found_handling": "none"
+  },
+  "routes": [
+    { "pattern": "roads.milecastweather.com", "custom_domain": true }
+  ]
+}
